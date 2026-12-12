@@ -345,7 +345,9 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 applyCdtResult(backend.restoreCdt(bootId, fallbackClean, source), RebootPrompt.RESTORED_CDT)
             } catch (e: MissingCdtBackupException) {
-                if (usesSysfsFrequencies) throw IllegalStateException("未找到这台设备的完整原厂 CDT 备份，无法还原", e)
+                if (usesSysfsFrequencies || isGalaxyS25) {
+                    throw IllegalStateException("未找到这台设备的完整原厂 CDT 备份，无法还原", e)
+                }
                 _state.update { it.copy(pendingRestoreNoBackup = true) }
             }
         }
