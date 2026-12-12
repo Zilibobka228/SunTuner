@@ -1082,7 +1082,7 @@ if [ "$action" = diagnostics ]; then
     trap 'unload_scmi_module 2>/dev/null || true; rm -rf -- "$work"' EXIT
     trap 'exit 143' TERM HUP INT
     collect_diagnostics
-    if uses_sysfs_frequencies; then
+    if uses_sysfs_frequencies || is_galaxy_s25; then
         printf '\n[cpu scmi perf probe]\n'
         probe_scmi_perf || true
     fi
