@@ -220,7 +220,10 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
     fun refresh() = launchOperation(Operation.READING, "正在读取 CDT 分区与电压计划…") {
         val wasUncertain = _state.value.cdtUncertain
         val recovery = try {
-            val recovered = backend.retryCdtRecovery(appendFailureLog = wasUncertain)
+            // S25 bring-up must remain read-only: do not run automatic CDT transaction recovery.
+            // If a transaction marker exists, diagnostics report it for manual review.
+            val recovered = if (isGalaxyS25) null
+                else backend.retryCdtRecovery(appendFailureLog = wasUncertain)
             val detectedPartition = backend.readCdtPartition()
             // Do not offer the standalone empty-CDT Key 7 path on an unvalidated Samsung S25.
             val partition = if (isGalaxyS25) {
