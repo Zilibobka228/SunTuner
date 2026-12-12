@@ -921,7 +921,9 @@ collect_diagnostics() {
     printf 'DIAGNOSTIC_SLOT=%s\n' "$(diagnostic_slot_suffix || printf unknown)"
     printf 'KERNEL_RELEASE=%s\n' "$(uname -r)"
     printf 'KERNEL_PAGE_SIZE=%s\n' "$(kernel_page_size 2>/dev/null || printf unknown)"
-    for prop in ro.boot.slot_suffix ro.boot.slot ro.boot.hardware ro.product.vendor.device         ro.vendor.build.fingerprint ro.soc.manufacturer ro.soc.model; do
+    for prop in ro.boot.slot_suffix ro.boot.slot ro.boot.hardware ro.product.manufacturer
+        ro.product.model ro.product.device ro.product.vendor.manufacturer ro.product.vendor.model
+        ro.product.vendor.device ro.vendor.build.fingerprint ro.soc.manufacturer ro.soc.model; do
         value=$(getprop "$prop")
         [ -z "$value" ] || printf '%s=%s\n' "$prop" "$value"
     done
@@ -990,6 +992,33 @@ collect_diagnostics() {
         done
     else
         printf 'SCMI_BUS=unavailable\n'
+    fi
+
+    printf '\n[device tree and shared memory]\n'
+    for path in \
+        /proc/device-tree/soc/qcom,spmi@c42d000/qcom,pm8550vs@9 \
+        /proc/device-tree/soc/qcom,spmi@c42d000/qcom,pm8550ve@5; do
+        if [ -d "$path" ]; then
+            printf 'DT_NODE=%s present\n' "${path#/proc/device-tree}"
+            for attribute in compatible status reg; do
+                if [ -r "$path/$attribute" ]; then
+                    if [ "$attribute" = reg ]; then
+                        value=$(od -An -tx1 "$path/$attribute" 2>/dev/null | tr -d ' \n')
+                        printf 'DT_%s_REG_HEX=%s\n' "${path##*/}" "${value:-unavailable}"
+                    else
+                        value=$(tr '\000' ',' < "$path/$attribute" 2>/dev/null) || value=unavailable
+                        printf 'DT_%s_%s=%s\n' "${path##*/}" "$attribute" "${value:-unavailable}"
+                    fi
+                fi
+            done
+        else
+            printf 'DT_NODE=%s unavailable\n' "${path#/proc/device-tree}"
+        fi
+    done
+    if [ -r /proc/iomem ]; then
+        awk 'tolower($0) ~ /81f81000/ { print "APNS_IOMEM=" $0; found=1 } END { if (!found) print "APNS_IOMEM=not_listed" }' /proc/iomem
+    else
+        printf 'APNS_IOMEM=unavailable\n'
     fi
 
     printf '\n[bootloader log excerpt]\n'
