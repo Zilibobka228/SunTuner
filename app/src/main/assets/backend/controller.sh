@@ -151,6 +151,18 @@ is_sm8750p() {
     esac
 }
 
+is_galaxy_s25() {
+    local manufacturer model soc
+    manufacturer=$(getprop ro.product.manufacturer)
+    [ -n "$manufacturer" ] || manufacturer=$(getprop ro.product.vendor.manufacturer)
+    model=$(getprop ro.product.model)
+    [ -n "$model" ] || model=$(getprop ro.product.vendor.model)
+    soc=$(getprop ro.soc.model)
+    case "$manufacturer" in [sS][aA][mM][sS][uU][nN][gG]) ;; *) return 1 ;; esac
+    case "$model" in SM-S931*) ;; *) return 1 ;; esac
+    case "$soc" in [sS][mM]8750) return 0 ;; *) return 1 ;; esac
+}
+
 uses_sysfs_frequencies() { is_sm8850 || is_sm8845 || is_sm8750p; }
 
 policy_cores() {
@@ -205,6 +217,12 @@ kernel_module_asset() {
             6.6.162-android15-8-g46f70c55b2185-*) ;;
             *) return 1 ;;
         esac
+        pages=$(kernel_page_size) || return 1
+        [ "$pages" = 4096 ] || return 1
+    elif is_galaxy_s25; then
+        # Only the read-only SCMI query module has a verified build for this exact S25 kernel.
+        [ "$name" = qcom-scmi-ro ] || return 1
+        [ "$(uname -r)" = "6.6.77-android15-8-None-abogkiS931BXXS6BYIF-4k" ] || return 1
         pages=$(kernel_page_size) || return 1
         [ "$pages" = 4096 ] || return 1
     fi
@@ -360,7 +378,7 @@ inspect_state() {
     boot_cdt=unknown
     boot_platform_info=unknown
     read_cdt_status "$work/cdt.status"
-    if uses_sysfs_frequencies; then apns_slot=unknown; else probe_apns_slot; fi
+    if uses_sysfs_frequencies || is_galaxy_s25; then apns_slot=unknown; else probe_apns_slot; fi
     classify_state
 }
 
@@ -461,7 +479,7 @@ load_scmi_module() {
 report() {
     inspect_state
     plan > "$work/current"
-    if uses_sysfs_frequencies; then
+    if uses_sysfs_frequencies || is_galaxy_s25; then
         validate_current_plan
     fi
     maybe_persist_stock_baseline "$work/current"
@@ -540,6 +558,10 @@ emit_report() {
         flash_supported=0
         if sm8850_cdt_ready; then flash_supported=1; fi
         printf 'PLAN_MODEL SM8850\n'
+    elif is_galaxy_s25; then
+        # Keep the S25 voltage conversion uncalibrated and Key 7 writes disabled.
+        printf 'PLAN_MODEL SM8750\n'
+        flash_supported=0
     else
         if is_sm8845; then printf 'PLAN_MODEL SM8845\n'; fi
         if is_sm8750p; then printf 'PLAN_MODEL SM8750P\n'; fi
@@ -1046,6 +1068,10 @@ if [ "$action" = diagnostic_file ]; then
     read_diagnostic_file "$2" "$3"
 fi
 
+if [ "$action" = cdt_enable ] && is_galaxy_s25; then
+    die "Galaxy S25: запись Key 7 отключена до подтверждения поддержки Samsung XBL/CDT"
+fi
+
 cdt_stage check_firmware
 check_firmware
 cdt_stage acquire_lock
@@ -1085,7 +1111,7 @@ case "$action" in
             shift
             case "$#:${1:-}" in
                 0:) ;;
-                1:--fallback-clean) ! uses_sysfs_frequencies || die "需要原厂 CDT 完整备份才能还原" ;;
+                1:--fallback-clean) ! uses_sysfs_frequencies && ! is_galaxy_s25 || die "需要原厂 CDT 完整备份才能还原" ;;
                 2:--from-file) [ -f "$2" ] || die "无法打开所选 CDT 镜像" ;;
                 *) die "还原参数无效" ;;
             esac
@@ -1136,6 +1162,7 @@ case "$action" in
         [ "$#" = 1 ] && [ "$1" = "$boot" ] || die "启动 ID 已改变，请刷新"
         /system/bin/svc power reboot --no-wait ;;
     load)
+        is_galaxy_s25 && die "Galaxy S25: 压测已暂停，待确认 CPU policy 拓扑和采样模块接口"
         [ "$#" = 7 ] || [ "$#" = 8 ] || die "烤机参数不完整"
         [ "$1" = "$boot" ] || die "启动 ID 已改变，请刷新"
         shift
@@ -1161,7 +1188,7 @@ case "$action" in
         cp "$bundle/load" "$work/load"
         chmod 700 "$work/load"
         : > "$work/pvc.out"
-        if ! uses_sysfs_frequencies && [ "$3" -ge 6 ] && [ -r "$bundle/modules/sm8750/pvc-corr-ro.ko" ]; then
+        if ! uses_sysfs_frequencies && ! is_galaxy_s25 && [ "$3" -ge 6 ] && [ -r "$bundle/modules/sm8750/pvc-corr-ro.ko" ]; then
             prev_t0=$(prev_pvc_t0_ns)
             run_pvc_sampler "$work/pvc.ready" "$work/load.done" "$prev_t0" "$work/pvc.out" \
                 "$bundle/modules/sm8750/pvc-corr-ro.ko" "$work/sm8750_pvc_corr_ro.ko" &
