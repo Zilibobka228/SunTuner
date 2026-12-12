@@ -1,6 +1,6 @@
 # Galaxy S25 / SM-S931B bring-up
 
-This branch is an isolated integration track. It does not change main.
+This branch is an isolated integration track. It does not change `main`.
 
 ## Target
 - Device family: Samsung Galaxy S25, model SM-S931*
@@ -8,44 +8,67 @@ This branch is an isolated integration track. It does not change main.
 - Kernel build used for the external modules: `6.6.77-android15-8-None-abogkiS931BXXS6BYIF-4k`
 - Kernel page size: 4 KB
 
-## Safety status
-- The Galaxy S25 detection path explicitly disables CDT writes in the app.
-- Both the normal plan-based Key 7 operation and the empty/standalone-CDT enable path are blocked for detected Galaxy S25 devices.
-- CDT backup and restore paths are not disabled by this guard. Do not attempt a restore unless an exact, verified stock backup exists.
-- Key 7 = 1 is not a generic undervolt switch. In the upstream SunTuner design it asks boot firmware to use the SLT/ACD voltage-plan flow after reboot. Samsung S25 XBL/firmware support, CDT format, platform identity and recovery behavior have not been established.
+## How upstream undervolting works
+
+SunTuner does not apply a live voltage offset from Android. On the upstream-verified OnePlus 13, it:
+1. Reads and backs up the original CDT partition.
+2. Writes Platform Key 7 = 1 and verifies the complete CDT image.
+3. Reboots. The boot firmware runs its early SLT/ACD flow and constructs the per-frequency voltage plan.
+4. Reads the SCMI PERF plan to compare the resulting values with a saved stock baseline.
+5. Restores the exact original CDT backup and reboots to undo the change.
+
+The removed manual SLT/APNS trigger is not part of this flow. Re-triggering ACD manually after boot is not equivalent and can cause clock stretching. The README's OnePlus 13 results do not establish that Samsung's XBL understands the same Key 7 or CDT layout.
+
+## Safety status on Galaxy S25
+
+- The normal plan-based Key 7 operation and the empty/standalone-CDT enable path are blocked in the app.
+- The root controller independently rejects `cdt_enable` on the Galaxy S25.
+- Clean-fallback CDT restoration is blocked on the Galaxy S25. An exact, matching original backup is required for any restore.
+- Do not attempt a restore unless the backup is verified to belong to this exact phone and current CDT partition.
+- Samsung S25 XBL/firmware support, CDT format, platform identity, SLT/ACD invocation and recovery behavior have not been established.
 
 ## Kernel modules
 
-The four Samsung-built modules from `SamsungS25BakaSu_SUSFS` have been imported into `kernel/prebuilt/sm8750/`, replacing the older SM8750 prebuilts.
-
-The current directory contains exactly:
+The four Samsung-built modules from `SamsungS25BakaSu_SUSFS` have been imported into `kernel/prebuilt/sm8750/`, replacing the older SM8750 prebuilts. The directory contains exactly:
 - `acd-observer.ko`
 - `pvc-corr-ro.ko`
 - `qcom-scmi-ro.ko`
 - `stress-qos.ko`
 
-The files came from the successful Samsung Actions build (run 49009729334). They were built using the exported S25 kernel build tree from run 49002460698, including its `Module.symvers`, and the matching Samsung kernel source headers for SCMI. The build reported AArch64 ELF modules and successful MODPOST. Their vermagic is:
+The files came from Samsung Actions run `49009729334`, using the exported S25 Kbuild tree from run `49002460698`, including its `Module.symvers`, and the matching Samsung SCMI headers. The build reported AArch64 ELF modules and successful MODPOST. The modules' vermagic is:
 
 ```
 6.6.77-android15-8-None-abogkiS931BXXS6BYIF-4k
 ```
 
-The module source files in this branch match the SunTuner source commit pinned by the Samsung build workflow (`a49767904d41de1fded691839ad9f57f6a06f05c`). No source-code changes were made to the module implementations for Samsung hardware. This establishes that they were built against the target kernel ABI; it does NOT establish that their hardware assumptions are correct on the Galaxy S25.
+The module source files match the SunTuner commit pinned by the Samsung build workflow (`a49767904d41de1fded691839ad9f57f6a06f05c`). They were built against the target kernel ABI, but that does not prove the hardware assumptions are valid on the Galaxy S25.
 
-### Hardware assumptions that still need read-only validation
+### Current S25 controller policy
 
-- `sm8750_acd_observer.c` reads the APNS shared-memory region at `0x81f81000` and fixed offsets. Confirm that this address and layout are valid on the S25 before loading it.
-- `sm8750_pvc_corr_ro.c` looks up specific SPMI device-tree paths, SIDs and PMIC register bases, and expects chip ID `0x1c11`. Confirm these against the S25 device tree and PMICs before relying on its output.
-- `qcom-scmi-ro.c` expects two SCMI PERF domains with 16 states per domain on this platform path. It reports SCMI-derived frequency/power data; this is not a direct physical voltage measurement. Confirm the live protocol response before interpreting any voltage estimate.
-- `sm8750_stress_qos.c` applies temporary frequency floor/ceiling QoS requests to policies obtained from CPUs 0 and 6. Do not load it until the S25 policy topology, accepted frequency values, and cleanup/rollback behavior have been verified.
+- Only `qcom-scmi-ro.ko` may be selected, and only when both the exact kernel release above and 4 KB page size match.
+- The SCMI module sends read-only protocol queries (version, attributes and performance levels); it does not set a voltage or performance level.
+- SCMI voltage conversion is deliberately disabled for `PLAN_MODEL SM8750`. The S25 power-to-voltage coefficient is not known, so the app must not display guessed millivolts.
+- The controller does not auto-load `acd-observer.ko` or `pvc-corr-ro.ko` on this device.
+- `stress-qos.ko` is not selectable on this device. Benchmark start is blocked until CPU policy topology and cleanup behavior are validated.
 
-Do not edit compiled `.ko` files directly. If read-only S25 diagnostics show that any address, register layout, protocol assumption, or CPU-policy mapping differs, update the corresponding source under `kernel/src/` and rebuild against the same exact target Kbuild tree and SCMI headers.
+### Hardware assumptions requiring read-only validation
 
-## Remaining bring-up work
-1. Build the APK and inspect the packaged `assets/backend/modules/sm8750/` entries.
-2. On the phone, collect compatibility information and validate the SCMI response and ACD/PVC hardware paths from read-only evidence.
-3. Keep the QoS module unloaded until its sysfs interface, CPU-policy mapping, and rollback behavior are verified.
-4. Confirm the Samsung firmware's CDT/XBL behavior from read-only evidence before considering any Key 7 write. Keep the Key 7 write guard in place until this is independently proven.
+- `sm8750_acd_observer.c` reads APNS shared memory at `0x81f81000` and fixed offsets. Confirm this address and layout against S25 firmware before considering the observer.
+- `sm8750_pvc_corr_ro.c` uses fixed SPMI device-tree paths, SIDs and PMIC register bases and expects chip ID `0x1c11`. Confirm these against the S25 device tree and PMICs.
+- `qcom-scmi-ro.c` expects two SCMI PERF domains with 16 states per domain on this platform path. Its output is SCMI-reported frequency/power data, not a direct PMIC voltage measurement. Confirm the live protocol response before interpreting it.
+- `sm8750_stress_qos.c` applies temporary frequency floor/ceiling requests to policies obtained from CPUs 0 and 6. Confirm S25 policy membership, accepted frequencies and the full rollback path before enabling it.
+
+Do not patch compiled `.ko` files. If diagnostics show a different address, register layout, protocol shape or CPU-policy mapping, change the relevant source under `kernel/src/` and rebuild against the exact exported S25 Kbuild tree and matching SCMI headers.
+
+## What is still required for undervolting
+
+1. Collect the S25 compatibility package: active-slot UEFI/XBL/XBL_CONFIG, readable kernel config, CDT metadata and boot/kernel log excerpts.
+2. Establish the actual S25 CDT binary layout and platform identity from the phone's own firmware. Identify whether its XBL looks up Platform Key 7 and whether the same SLT/ACD voltage-plan path exists.
+3. Validate the read-only SCMI response and whether it represents the active CPU frequency domains. Establish the S25-specific power coefficient or another reliable voltage measurement path; do not infer it from OnePlus data.
+4. Confirm the APNS address/format and PMIC SPMI paths before loading their observers.
+5. Verify CPU policy topology and QoS add/remove semantics before re-enabling benchmarking.
+6. Only after independent confirmation of Key 7 semantics and a tested recovery path should a separately reviewed CDT write implementation be considered.
 
 ## Current limitation
-This branch is a guarded bring-up, not a completed Samsung undervolting port. It must not be advertised as supporting undervolting on Galaxy S25 yet.
+
+This branch is a guarded diagnostic bring-up, not a completed Samsung undervolting port. It must not be advertised as supporting undervolting on Galaxy S25 yet. No Key 7 write, CDT modification, ACD trigger or QoS module load is authorized by the current state.
