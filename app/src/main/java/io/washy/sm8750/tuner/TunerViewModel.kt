@@ -96,6 +96,12 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
     private val isSm8850 = Build.VERSION.SDK_INT >= 31 &&
         (Build.SOC_MODEL.equals("SM8850", ignoreCase = true) || Build.SOC_MODEL.equals("SM8850P", ignoreCase = true))
     private val isSm8845 = Build.VERSION.SDK_INT >= 31 && Build.SOC_MODEL.equals("SM8845", ignoreCase = true)
+    // Galaxy S25 (SM-S931 family, Snapdragon 8 Elite / SM8750): Key 7 has not
+    // been validated against Samsung's CDT/XBL firmware. Keep all CDT writes disabled.
+    private val isGalaxyS25 = Build.VERSION.SDK_INT >= 31 &&
+        Build.MANUFACTURER.equals("samsung", ignoreCase = true) &&
+        Build.MODEL.startsWith("SM-S931", ignoreCase = true) &&
+        Build.SOC_MODEL.equals("SM8750", ignoreCase = true)
     private val usesSysfsFrequencies = isSm8850 || isSm8845 ||
         (Build.VERSION.SDK_INT >= 31 && Build.SOC_MODEL.equals("SM8750P", ignoreCase = true))
     private val crashLogStore = CrashLogStore(app)
@@ -108,7 +114,7 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         // The legacy refresh loads PJZ110-specific probe modules.
-        if (usesSysfsFrequencies || Build.MODEL.equals("PJZ110", ignoreCase = true)) refresh()
+        if (usesSysfsFrequencies || isGalaxyS25 || Build.MODEL.equals("PJZ110", ignoreCase = true)) refresh()
     }
 
     fun refreshCrashLogs() = updateCrashLogs("读取崩溃日志失败") {
@@ -215,7 +221,11 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
         val wasUncertain = _state.value.cdtUncertain
         val recovery = try {
             val recovered = backend.retryCdtRecovery(appendFailureLog = wasUncertain)
-            val partition = backend.readCdtPartition()
+            val detectedPartition = backend.readCdtPartition()
+            // Do not offer the standalone empty-CDT Key 7 path on an unvalidated Samsung S25.
+            val partition = if (isGalaxyS25) {
+                detectedPartition.copy(standalone = false, layoutCanEnable = false)
+            } else detectedPartition
             _state.update {
                 it.copy(cdtPartition = partition, cdtUncertain = false, hasCdtFailureLog = backend.hasCdtFailureLog)
             }
@@ -478,7 +488,10 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
         control?.stop()
     }
 
-    private fun updatePlan(plan: DevicePlan) = _state.update {
+    private fun updatePlan(detectedPlan: DevicePlan) = _state.update {
+        // Key 7 = 1 triggers firmware SLT/ACD behavior; never write it on S25
+        // until Samsung's exact CDT layout and firmware behavior are verified.
+        val plan = if (isGalaxyS25) detectedPlan.copy(cdtFlashSupported = false) else detectedPlan
         val sameBoot = it.plan?.bootId == plan.bootId
         val cores = it.cores.intersect(plan.online)
         it.copy(
