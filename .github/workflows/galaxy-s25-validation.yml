@@ -1,0 +1,64 @@
+name: Galaxy S25 branch validation
+
+on:
+  push:
+    branches:
+      - galaxy-s25-sm8750
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: galaxy-s25-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v6
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform and NDK
+        run: |
+          sdkmanager "platforms;android-37" "ndk;27.3.13750724"
+
+      - name: Validate controller shell syntax
+        run: sh -n app/src/main/assets/backend/controller.sh
+
+      - name: Run host-side CDT safety tests
+        run: python3 app/src/test/native/test_cdt_key7.py
+
+      - name: Build and lint release APK
+        run: ./gradlew --no-daemon :app:assembleRelease :app:lintRelease
+
+      - name: Verify packaged SM8750 modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)"
+          test -n "$apk"
+          entries="$(unzip -Z1 "$apk")"
+          for module in acd-observer.ko pvc-corr-ro.ko qcom-scmi-ro.ko stress-qos.ko; do
+            grep -Fxq "assets/backend/modules/sm8750/$module" <<< "$entries"
+          done
+          echo "Verified all four standardized SM8750 module assets in $apk"
+
+      - name: Upload unsigned branch APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SunTuner-Galaxy-S25-branch-APK
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
