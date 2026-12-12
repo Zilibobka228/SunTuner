@@ -277,6 +277,7 @@ internal fun parsePlan(output: String): DevicePlan {
     fun optionalField(name: String) = lines.singleOrNull { it.startsWith("$name ") }?.substringAfter(' ')
     val model = optionalField("PLAN_MODEL")
     val sm8850 = model == "SM8850"
+    val sm8750 = model == "SM8750"
     val inferPdp1Coefficient = model == "SM8845" || model == "SM8750P"
     fun rows(name: String): List<Level> {
         val start = lines.indexOf("BEGIN $name")
@@ -306,15 +307,21 @@ internal fun parsePlan(output: String): DevicePlan {
         first..it.substringAfter('-', it).toInt()
     }.toSet()
     val reported = rows("current")
-    val (pdp1Coefficient, current) = if (inferPdp1Coefficient) {
-        // Accept a coefficient only when it explains the complete reported plan.
-        listOf(136L, 150L)
-            .map { coefficient -> coefficient to applyVoltageModel(reported, coefficient) }
-            .singleOrNull { (_, plan) -> plan.all { it.millivolts != null } }
-            ?: (null to reported)
-    } else {
-        val coefficient = if (sm8850) 150L else 136L
-        coefficient to applyVoltageModel(reported, coefficient)
+    val (pdp1Coefficient, current) = when {
+        // The S25 SCMI power-to-voltage coefficient is not established.
+        // Keep raw frequency/power rows and do not manufacture voltage estimates.
+        sm8750 -> null to reported
+        inferPdp1Coefficient -> {
+            // Accept a coefficient only when it explains the complete reported plan.
+            listOf(136L, 150L)
+                .map { coefficient -> coefficient to applyVoltageModel(reported, coefficient) }
+                .singleOrNull { (_, plan) -> plan.all { it.millivolts != null } }
+                ?: (null to reported)
+        }
+        else -> {
+            val coefficient = if (sm8850) 150L else 136L
+            coefficient to applyVoltageModel(reported, coefficient)
+        }
     }
     if (sm8850) require(current.all { it.millivolts != null }) { "SM8850 SCMI 电压模型校验失败" }
     val state = PlanState.valueOf(field("STATE").uppercase())
