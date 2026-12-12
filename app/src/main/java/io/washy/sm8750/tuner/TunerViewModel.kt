@@ -318,6 +318,10 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
     fun dismissCdtBackupResult() = _state.update { it.copy(cdtBackupResult = null) }
 
     fun enableCdt() {
+        if (isGalaxyS25) {
+            _state.update { it.copy(error = "Galaxy S25: запись Key 7 отключена до подтверждения поддержки Samsung XBL/CDT.") }
+            return
+        }
         val bootId = _state.value.cdtEnableBootId ?: return
         launchOperation(Operation.WRITING_CDT, "正在备份原厂 CDT 并写入 Key 7 = 1…") {
             applyCdtResult(backend.enableCdt(bootId), RebootPrompt.ENABLED_CDT)
@@ -325,6 +329,10 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun restoreCdt(fallbackClean: Boolean = false, source: Uri? = null) {
+        if (isGalaxyS25 && fallbackClean) {
+            _state.update { it.copy(error = "Galaxy S25: восстановление без точной оригинальной копии CDT запрещено.") }
+            return
+        }
         val state = _state.value
         if (state.cdtUncertain) return
         val plan = state.plan
@@ -417,6 +425,10 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun startLoad() {
+        if (isGalaxyS25) {
+            _state.update { it.copy(error = "Galaxy S25: тест нагрузки временно отключён до проверки CPU policy и отката QoS.") }
+            return
+        }
         val snapshot = _state.value
         val config = snapshot.config ?: return
         if (!snapshot.benchmarkOnline.containsAll(config.cores)) return
