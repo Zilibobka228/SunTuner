@@ -33,8 +33,16 @@ jobs:
           packages: platform-tools
 
       - name: Install Android platform and NDK
+        shell: bash
         run: |
-          sdkmanager "platforms;android-37" "ndk;27.3.13750724"
+          set -euo pipefail
+          sdkmanager "platforms;android-37.0" "ndk;27.3.13750724"
+          # API 37 is published as android-37.0, while AGP resolves compileSdk 37
+          # through the legacy android-37 directory name.
+          if [[ -d "$ANDROID_HOME/platforms/android-37.0" && ! -e "$ANDROID_HOME/platforms/android-37" ]]; then
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
+          test -d "$ANDROID_HOME/platforms/android-37"
 
       - name: Validate controller shell syntax
         run: sh -n app/src/main/assets/backend/controller.sh
